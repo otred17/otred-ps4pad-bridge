@@ -1,0 +1,32 @@
+name: build-payload
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build PS4 payload toolchain image
+        run: docker build -t otred-ps4pad-build -f docker/Dockerfile docker
+
+      - name: Build otred_ps4pad.elf
+        run: |
+          docker run --rm --network none -v "$PWD:/src" -w /src \
+            otred-ps4pad-build make -C payload
+
+      - name: Collect artifact and checksum
+        run: |
+          mkdir -p artifacts
+          cp payload/build/otred_ps4pad.elf artifacts/
+          cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: otred-ps4pad-elf
+          path: artifacts/
+          if-no-files-found: error

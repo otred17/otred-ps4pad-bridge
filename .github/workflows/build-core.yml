@@ -1,0 +1,33 @@
+name: Build & Test HID Translator Core
+
+on:
+  push:
+    branches: [ main, master, dev ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-core:
+    name: Compile & Unit Test (${{ matrix.cc }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cc: [ gcc, clang ]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install compilers
+        run: sudo apt-get update && sudo apt-get install -y build-essential clang
+
+      - name: Build and run tests
+        run: |
+          make clean
+          make CC=${{ matrix.cc }} test
+          make CC=${{ matrix.cc }} demo
+
+      - name: Upload built CLI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps4pad-cli-${{ matrix.cc }}-linux-x64
+          path: build/ps4pad_cli

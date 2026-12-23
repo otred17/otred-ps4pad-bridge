@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>otred — فاحص يدات التحكم ومحول حزم DS4</title>
+  <style>
+    :root {
+      --bg: #05070b;
+      --bg-glow-1: rgba(34, 118, 255, 0.16);
+      --bg-glow-2: rgba(255, 42, 75, 0.12);
+      --card: rgba(13, 18, 28, 0.78);
+      --border: rgba(255, 255, 255, 0.10);
+      --neon-blue: #2f8cff;
+      --neon-red: #ff3154;
+      --text: #f4f7fc;
+      --muted: #93a1ba;
+      --ok: #2fe09a;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 15% 10%, var(--bg-glow-1), transparent 40%),
+        radial-gradient(circle at 85% 90%, var(--bg-glow-2), transparent 42%),
+        var(--bg);
+      padding: 14px;
+      line-height: 1.5;
+    }
+
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      gap: 14px;
+    }
+
+    .card {
+      position: relative;
+      background: var(--card);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      overflow: hidden;
+    }
+
+    /* Subtle top-edge neon accent */
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 10%; right: 10%;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--neon-blue), transparent);
+      opacity: 0.9;
+    }
+
+    .card.accent-red::before {
+      background: linear-gradient(90deg, transparent, var(--neon-red), transparent);
+    }
+
+    header.card {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .badge-logo {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      display: grid; place-items: center;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.5px;
+      background: linear-gradient(135deg, rgba(47,140,255,0.28), rgba(255,49,84,0.28));
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+
+    h1 { font-size: 1.15rem; font-weight: 700; }
+    .sub { font-size: 0.82rem; color: var(--muted); }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+    }
+
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--neon-red);
+      box-shadow: 0 0 8px var(--neon-red);
+    }
+    .dot.on {
+      background: var(--ok);
+      box-shadow: 0 0 10px var(--ok);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, select {
+      appearance: none;
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 10px;
+      padding: 8px 13px;
+      font-size: 0.85rem;
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+
+    button:hover, select:hover { background: rgba(47,140,255,0.16); border-color: var(--neon-blue); }
+    button:focus-visible, select:focus-visible {
+      outline: 2px solid var(--neon-blue);
+      outline-offset: 2px;
+      box-shadow: 0 0 14px rgba(47,140,255,0.55);
+    }
+    button.active {
+      background: rgba(47,140,255,0.28);
+      border-color: var(--neon-blue);
+    }
+    button.danger.active {
+      background: rgba(255,49,84,0.26);
+      border-color: var(--neon-red);
+    }
+    select option { background: #0c111b; color: var(--text); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+    }
+
+    .section-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #dce7fa;
+    }
+
+    .sticks-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .stick-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .stick-ring {
+      position: relative;
+      width: 112px; height: 112px;
+      border-radius: 50%;
+      background: rgba(0,0,0,0.45);
+      border: 1px solid rgba(255,255,255,0.16);
+    }
+    .stick-ring::before, .stick-ring::after {
+      content: "";
+      position: absolute;
+      background: rgba(255,255,255,0.08);
+    }
+    .stick-ring::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+    .stick-ring::after { top: 50%; left: 0; right: 0; height: 1px; }
+
+    .stick-dot {
+      position: absolute;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: var(--neon-blue);
+      box-shadow: 0 0 12px var(--neon-blue);
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; unicode-bidi: embed; }
+    .tiny { font-size: 0.78rem; color: var(--muted); }
+
+    .triggers {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .bar-bg {
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-red));
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+    }
+    .pill-btn {
+      text-align: center;
+      padding: 8px 4px;
+      border-radius: 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.09);
+      color: var(--muted);
+    }
+    .pill-btn.pressed {
+      background: rgba(47,140,255,0.28);
+      border-color: var(--neon-blue);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(47,140,255,0.4);
+    }
+
+    .hex-box {
+      background: #03050a;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px;
+      padding: 12px;
+      direction: ltr;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.80rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .byte {
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: rgba(255,255,255,0.04);
+      color: #9cb0d0;
+    }
+    .byte.id { background: rgba(255,49,84,0.24); color: #ff9aab; font-weight: 700; }
+    .byte.stick { background: rgba(47,140,255,0.22); color: #a7ccff; }
+    .byte.btns { background: rgba(47,224,154,0.18); color: #8af5c8; }
+    .byte.trig { background: rgba(255,193,7,0.18); color: #ffe08a; }
+    .byte.crc { background: rgba(186,104,200,0.24); color: #e6b8f0; font-weight: 700; }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .note {
+      font-size: 0.80rem;
+      color: var(--muted);
+      border-right: 3px solid var(--neon-red);
+      padding-right: 10px;
+    }
+
+    .copy-msg {
+      color: var(--ok);
+      font-size: 0.80rem;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="card">
+      <div class="brand">
+        <div class="badge-logo">OT</div>
+        <div>
+          <h1>فاحص يدات التحكم ومُولّد حزم DualShock 4</h1>
+          <div class="sub">يعمل دون إنترنت عبر Gamepad API — يحاكي محرك <span class="mono">hid_translator.c</span> لحظياً</div>
+        </div>
+      </div>
+      <div class="status-pill">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">بانتظار توصيل يد تحكم (اضغط أي زر)</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls">
+        <label class="tiny" for="profileSel">نمط اليد:</label>
+        <select id="profileSel" aria-label="نمط اليد">
+          <option value="sony">DualSense / DualShock / قياسي</option>
+          <option value="xbox">Xbox → DS4 (A=× / B=○ / X=□ / Y=△)</option>
+          <option value="switch">Switch Pro (تبديل A↔B و X↔Y)</option>
+        </select>
+
+        <button id="modeUsbBtn" class="active" type="button">حزمة DS4 USB (0x01 · 64B)</button>
+        <button id="modeBtBtn" type="button">حزمة DS4 BT (0x11 · 78B + CRC32)</button>
+        <button id="deadzoneBtn" type="button">Deadzone: 8</button>
+        <button id="freezeBtn" class="danger" type="button">تجميد القراءة</button>
+        <button id="demoBtn" type="button">محاكاة تجريبية</button>
+        <button id="copyBtn" type="button">نسخ Hex</button>
+      </div>
+      <div id="padMeta" class="tiny" style="margin-top:8px;">لم يتم اكتشاف يد بعد — وصّل عبر Bluetooth أو USB-OTG أو فعّل «محاكاة تجريبية».</div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <div class="section-title">
+          <span>العصي التناظرية والزنادات</span>
+          <span class="mono tiny" id="dpadText">D-Pad: NEUTRAL (8)</span>
+        </div>
+        <div class="sticks-row">
+          <div class="stick-box">
+            <div class="stick-ring"><div id="lsDot" class="stick-dot"></div></div>
+            <div class="mono tiny" id="lsVal">LX:128 LY:128</div>
+          </div>
+          <div class="stick-box">
+            <div class="stick-ring"><div id="rsDot" class="stick-dot"></div></div>
+            <div class="mono tiny" id="rsVal">RX:128 RY:128</div>
+          </div>
+        </div>
+        <div class="triggers">
+          <div>
+            <div class="tiny" style="display:flex;justify-content:space-between;"><span>L2 / LT</span><span class="mono" id="l2Val">0</span></div>
+            <div class="bar-bg"><div id="l2Bar" class="bar-fill"></div></div>
+          </div>
+          <div>
+            <div class="tiny" style="display:flex;justify-content:space-between;"><span>R2 / RT</span><span class="mono" id="r2Val">0</span></div>
+            <div class="bar-bg"><div id="r2Bar" class="bar-fill"></div></div>
+          </div>
+        </div>
+        <div class="btn-grid" id="btnGrid"></div>
+      </section>
+
+      <section class="card accent-red">
+        <div class="section-title">
+          <span id="pktTitle">مخرج حزمة DS4 USB (64 بايت)</span>
+          <span class="mono tiny" id="crcInfo">ID: 0x01</span>
+        </div>
+        <div id="hexDump" class="hex-box"></div>
+        <div class="legend">
+          <span>■ أحمر: Report ID</span>
+          <span>■ أزرق: العصي</span>
+          <span>■ أخضر: الأزرار/D-Pad</span>
+          <span>■ أصفر: L2/R2</span>
+          <span>■ بنفسجي: CRC-32</span>
+        </div>
+        <div id="copyMsg" class="copy-msg" style="margin-top:8px;"></div>
+        <p class="note" style="margin-top:10px;">
+          هذه الأداة لا تقرن اليد لاسلكياً مع PS4 مباشرة؛ هي لفحص استجابة يدك الحقيقية والتحقق من صحة حزم الإخراج قبل ربط محرك <span class="mono">hid_translator.c</span> بخلفية يد افتراضية مثل <span class="mono">Control4Free</span> أو <span class="mono">SplashDown</span>.
+        </p>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const DPAD_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "NEUTRAL"];
+      const BTN_LABELS = [
+        ["sq", "مربع □"], ["cr", "إكس ×"], ["ci", "دائرة ○"], ["tr", "مثلث △"],
+        ["l1", "L1"], ["r1", "R1"], ["l2", "L2"], ["r2", "R2"],
+        ["sh", "Share"], ["op", "Options"], ["l3", "L3"], ["r3", "R3"],
+        ["ps", "PS"], ["tp", "Touchpad"], ["up", "↑"], ["dn", "↓"],
+        ["lt", "←"], ["rt", "→"]
+      ];
+
+      const state = {
+        mode: "usb",
+        profile: "sony",
+        deadzone: 8,
+        frozen: false,
+        demo: false,
+        seq: 0,
+        lastHex: "",
+        lastPacket: new Uint8Array(64),
+        lastPadName: ""
+      };
+
+      const el = {
+        statusDot: document.getElementById("statusDot"),
+        statusText: document.getElementById("statusText"),
+        padMeta: document.getElementById("padMeta"),
+        profileSel: document.getElementById("profileSel"),
+        modeUsbBtn: document.getElementById("modeUsbBtn"),
+        modeBtBtn: document.getElementById("modeBtBtn"),
+        deadzoneBtn: document.getElementById("deadzoneBtn"),
+        freezeBtn: document.getElementById("freezeBtn"),
+        demoBtn: document.getElementById("demoBtn"),
+        copyBtn: document.getElementById("copyBtn"),
+        copyMsg: document.getElementById("copyMsg"),
+        lsDot: document.getElementById("lsDot"),
+        rsDot: document.getElementById("rsDot"),
+        lsVal: document.getElementById("lsVal"),
+        rsVal: document.getElementById("rsVal"),
+        l2Bar: document.getElementById("l2Bar"),
+        r2Bar: document.getElementById("r2Bar"),
+        l2Val: document.getElementById("l2Val"),
+        r2Val: document.getElementById("r2Val"),
+        dpadText: document.getElementById("dpadText"),
+        btnGrid: document.getElementById("btnGrid"),
+        pktTitle: document.getElementById("pktTitle"),
+        crcInfo: document.getElementById("crcInfo"),
+        hexDump: document.getElementById("hexDump")
+      };
+
+      const btnNodes = {};
+      for (const [k, label] of BTN_LABELS) {
+        const d = document.createElement("div");
+        d.className = "pill-btn";
+        d.textContent = label;
+        el.btnGrid.appendChild(d);
+        btnNodes[k] = d;
+      }
+
+      const dzOptions = [0, 4, 8, 14];
+      el.profileSel.addEventListener("change", () => { state.profile = el.profileSel.value; });
+      el.modeUsbBtn.addEventListener("click", () => {
+        state.mode = "usb";
+        el.modeUsbBtn.classList.add("active");
+        el.modeBtBtn.classList.remove("active");
+      });
+      el.modeBtBtn.addEventListener("click", () => {
+        state.mode = "bt";
+        el.modeBtBtn.classList.add("active");
+        el.modeUsbBtn.classList.remove("active");
+      });
+      el.deadzoneBtn.addEventListener("click", () => {
+        const idx = (dzOptions.indexOf(state.deadzone) + 1) % dzOptions.length;
+        state.deadzone = dzOptions[idx];
+        el.deadzoneBtn.textContent = "Deadzone: " + state.deadzone;
+      });
+      el.freezeBtn.addEventListener("click", () => {
+        state.frozen = !state.frozen;
+        el.freezeBtn.classList.toggle("active", state.frozen);
+        el.freezeBtn.textContent = state.frozen ? "استئناف القراءة" : "تجميد القراءة";
+      });
+      el.demoBtn.addEventListener("click", () => {
+        state.demo = !state.demo;
+        el.demoBtn.classList.toggle("active", state.demo);
+        el.demoBtn.textContent = state.demo ? "إيقاف المحاكاة" : "محاكاة تجريبية";
+      });
+      el.copyBtn.addEventListener("click", () => {
+        if (!state.lastHex) return;
+        const okMsg = () => {
+          el.copyMsg.textContent = "تم نسخ حزمة Hex بنجاح.";
+          setTimeout(() => { el.copyMsg.textContent = ""; }, 2000);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(state.lastHex).then(okMsg).catch(() => fallbackCopy(okMsg));
+        } else {
+          fallbackCopy(okMsg);
+        }
+      });
+
+      function fallbackCopy(done) {
+        const ta = document.createElement("textarea");
+        ta.value = state.lastHex;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+        done();
+      }
+
+      function crc32Update(crc, byte) {
+        crc ^= byte;
+        for (let b = 0; b < 8; b++) {
+          crc = (crc & 1) ? ((crc >>> 1) ^ 0xEDB88320) : (crc >>> 1);
+        }
+        return crc >>> 0;
+      }
+
+      function ds4BtCrc32(buf, payloadLen) {
+        let crc = 0xFFFFFFFF;
+        crc = crc32Update(crc, 0xA1);
+        for (let i = 0; i < payloadLen; i++) crc = crc32Update(crc, buf[i]);
+        return (crc ^ 0xFFFFFFFF) >>> 0;
+      }
+
+      function axisToByte(v) {
+        const clamped = Math.max(-1, Math.min(1, v || 0));
+        let b = Math.round(((clamped + 1) * 0.5) * 255);
+        if (state.deadzone > 0 && Math.abs(b - 128) <= state.deadzone) b = 128;
+        return b;
+      }
+
+      function computeDpad(up, dn, lt, rt) {
+        if (up && rt) return 1;
+        if (dn && rt) return 3;
+        if (dn && lt) return 5;
+        if (up && lt) return 7;
+        if (up) return 0;
+        if (rt) return 2;
+        if (dn) return 4;
+        if (lt) return 6;
+        return 8;
+      }
+
+      function btnPressed(gp, idx) {
+        return !!(gp.buttons[idx] && (gp.buttons[idx].pressed || gp.buttons[idx].value > 0.5));
+      }
+      function btnValue(gp, idx) {
+        return gp.buttons[idx] ? Math.max(0, Math.min(255, Math.round(gp.buttons[idx].value * 255))) : 0;
+      }
+
+      function readDemoPad(t) {
+        const s = t * 0.002;
+        const up = Math.sin(s) > 0.65;
+        const rt = Math.cos(s) > 0.65;
+        return {
+          name: "محاكاة تجريبية (Demo Pad)",
+          lx: axisToByte(Math.sin(s)),
+          ly: axisToByte(Math.cos(s)),
+          rx: axisToByte(Math.cos(s * 1.4)),
+          ry: axisToByte(Math.sin(s * 1.4)),
+          l2a: Math.round((Math.sin(s * 1.8) * 0.5 + 0.5) * 255),
+          r2a: Math.round((Math.cos(s * 1.8) * 0.5 + 0.5) * 255),
+          sq: Math.sin(s * 2) > 0.7 ? 1 : 0,
+          cr: Math.cos(s * 2) > 0.5 ? 1 : 0,
+          ci: 0, tr: Math.sin(s * 1.5) < -0.7 ? 1 : 0,
+          l1: 0, r1: Math.cos(s) < -0.6 ? 1 : 0,
+          sh: 0, op: 0, l3: 0, r3: 0, ps: 0, tp: 0,
+          up: up ? 1 : 0, dn: 0, lt: 0, rt: rt ? 1 : 0
+        };
+      }
+
+      function readRealPad(gp) {
+        const isSwitch = state.profile === "switch";
+        let cross = btnPressed(gp, 0);
+        let circle = btnPressed(gp, 1);
+        let square = btnPressed(gp, 2);
+        let triangle = btnPressed(gp, 3);
+        if (isSwitch) {
+          [cross, circle] = [circle, cross];
+          [square, triangle] = [triangle, square];
+        }
+        return {
+          name: gp.id,
+          lx: axisToByte(gp.axes[0]),
+          ly: axisToByte(gp.axes[1]),
+          rx: axisToByte(gp.axes[2]),
+          ry: axisToByte(gp.axes[3]),
+          l2a: btnValue(gp, 6),
+          r2a: btnValue(gp, 7),
+          sq: square ? 1 : 0,
+          cr: cross ? 1 : 0,
+          ci: circle ? 1 : 0,
+          tr: triangle ? 1 : 0,
+          l1: btnPressed(gp, 4) ? 1 : 0,
+          r1: btnPressed(gp, 5) ? 1 : 0,
+          sh: btnPressed(gp, 8) ? 1 : 0,
+          op: btnPressed(gp, 9) ? 1 : 0,
+          l3: btnPressed(gp, 10) ? 1 : 0,
+          r3: btnPressed(gp, 11) ? 1 : 0,
+          up: btnPressed(gp, 12) ? 1 : 0,
+          dn: btnPressed(gp, 13) ? 1 : 0,
+          lt: btnPressed(gp, 14) ? 1 : 0,
+          rt: btnPressed(gp, 15) ? 1 : 0,
+          ps: btnPressed(gp, 16) ? 1 : 0,
+          tp: btnPressed(gp, 17) ? 1 : 0
+        };
+      }
+
+      function encodeDs4(pad) {
+        const dpad = computeDpad(pad.up, pad.dn, pad.lt, pad.rt);
+        const l2b = pad.l2a > 16 ? 1 : 0;
+        const r2b = pad.r2a > 16 ? 1 : 0;
+        const b0 = (dpad & 0x0F) | (pad.sq << 4) | (pad.cr << 5) | (pad.ci << 6) | (pad.tr << 7);
+        const b1 = pad.l1 | (pad.r1 << 1) | (l2b << 2) | (r2b << 3) | (pad.sh << 4) | (pad.op << 5) | (pad.l3 << 6) | (pad.r3 << 7);
+        const b2 = pad.ps | (pad.tp << 1) | ((state.seq & 0x3F) << 2);
+        state.seq = (state.seq + 1) & 0x3F;
+
+        if (state.mode === "bt") {
+          const out = new Uint8Array(78);
+          out[0] = 0x11; out[1] = 0xC0; out[2] = 0x00;
+          out[3] = pad.lx; out[4] = pad.ly; out[5] = pad.rx; out[6] = pad.ry;
+          out[7] = b0; out[8] = b1; out[9] = b2; out[10] = pad.l2a; out[11] = pad.r2a;
+          const crc = ds4BtCrc32(out, 74);
+          out[74] = crc & 0xFF; out[75] = (crc >>> 8) & 0xFF;
+          out[76] = (crc >>> 16) & 0xFF; out[77] = (crc >>> 24) & 0xFF;
+          return { out, dpad, l2b, r2b, crc };
+        }
+        const out = new Uint8Array(64);
+        out[0] = 0x01;
+        out[1] = pad.lx; out[2] = pad.ly; out[3] = pad.rx; out[4] = pad.ry;
+        out[5] = b0; out[6] = b1; out[7] = b2; out[8] = pad.l2a; out[9] = pad.r2a;
+        return { out, dpad, l2b, r2b, crc: null };
+      }
+
+      function hex2(n) { return n.toString(16).toUpperCase().padStart(2, "0"); }
+
+      function renderPad(pad) {
+        const { out, dpad, l2b, r2b, crc } = encodeDs4(pad);
+        state.lastPacket = out;
+        state.lastHex = Array.from(out).map(hex2).join(" ");
+
+        el.lsDot.style.left = (pad.lx / 255 * 100) + "%";
+        el.lsDot.style.top = (pad.ly / 255 * 100) + "%";
+        el.rsDot.style.left = (pad.rx / 255 * 100) + "%";
+        el.rsDot.style.top = (pad.ry / 255 * 100) + "%";
+        el.lsVal.textContent = `LX:${pad.lx} LY:${pad.ly}`;
+        el.rsVal.textContent = `RX:${pad.rx} RY:${pad.ry}`;
+        el.l2Val.textContent = pad.l2a;
+        el.r2Val.textContent = pad.r2a;
+        el.l2Bar.style.width = (pad.l2a / 255 * 100) + "%";
+        el.r2Bar.style.width = (pad.r2a / 255 * 100) + "%";
+        el.dpadText.textContent = `D-Pad: ${DPAD_NAMES[dpad]} (${dpad})`;
+
+        const flags = {
+          sq: pad.sq, cr: pad.cr, ci: pad.ci, tr: pad.tr,
+          l1: pad.l1, r1: pad.r1, l2: l2b, r2: r2b,
+          sh: pad.sh, op: pad.op, l3: pad.l3, r3: pad.r3,
+          ps: pad.ps, tp: pad.tp, up: pad.up, dn: pad.dn, lt: pad.lt, rt: pad.rt
+        };
+        for (const k of Object.keys(btnNodes)) {
+          btnNodes[k].classList.toggle("pressed", !!flags[k]);
+        }
+
+        const isBt = state.mode === "bt";
+        el.pktTitle.textContent = isBt ? "مخرج حزمة DS4 BT (78 بايت)" : "مخرج حزمة DS4 USB (64 بايت)";
+        el.crcInfo.textContent = isBt ? `ID: 0x11 | CRC32: 0x${crc.toString(16).toUpperCase().padStart(8, "0")}` : "ID: 0x01";
+
+        const frag = document.createDocumentFragment();
+        const off = isBt ? 3 : 1;
+        for (let i = 0; i < out.length; i++) {
+          const sp = document.createElement("span");
+          let cls = "byte";
+          if (i === 0) cls += " id";
+          else if (i >= off && i < off + 4) cls += " stick";
+          else if (i >= off + 4 && i < off + 7) cls += " btns";
+          else if (i >= off + 7 && i < off + 9) cls += " trig";
+          else if (isBt && i >= 74) cls += " crc";
+          sp.className = cls;
+          sp.textContent = hex2(out[i]);
+          frag.appendChild(sp);
+        }
+        el.hexDump.textContent = "";
+        el.hexDump.appendChild(frag);
+      }
+
+      window.addEventListener("gamepadconnected", (e) => {
+        el.statusDot.classList.add("on");
+        el.statusText.textContent = "متصل: يد تحكم نشطة";
+        el.padMeta.textContent = `الاسم: ${e.gamepad.id} | المحاور: ${e.gamepad.axes.length} | الأزرار: ${e.gamepad.buttons.length} | التخطيط: ${e.gamepad.mapping || "raw"}`;
+      });
+      window.addEventListener("gamepaddisconnected", () => {
+        el.statusDot.classList.remove("on");
+        el.statusText.textContent = "تم فصل اليد — بانتظار إعادة التوصيل";
+      });
+
+      function tick(t) {
+        if (!state.frozen) {
+          const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+          const active = Array.from(gps).find(g => g && g.connected);
+          if (active) {
+            el.statusDot.classList.add("on");
+            el.statusText.textContent = "متصل: يد تحكم نشطة";
+            if (state.lastPadName !== active.id) {
+              state.lastPadName = active.id;
+              el.padMeta.textContent = `الاسم: ${active.id} | المحاور: ${active.axes.length} | الأزرار: ${active.buttons.length}`;
+            }
+            renderPad(readRealPad(active));
+          } else if (state.demo) {
+            el.statusDot.classList.add("on");
+            el.statusText.textContent = "وضع المحاكاة التجريبية";
+            renderPad(readDemoPad(t));
+          }
+        }
+        requestAnimationFrame(tick);
+      }
+      renderPad({
+        name: "neutral", lx:128, ly:128, rx:128, ry:128, l2a:0, r2a:0,
+        sq:0, cr:0, ci:0, tr:0, l1:0, r1:0, sh:0, op:0, l3:0, r3:0, ps:0, tp:0,
+        up:0, dn:0, lt:0, rt:0
+      });
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
