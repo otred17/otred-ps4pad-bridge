@@ -33,7 +33,7 @@ jobs:
           mkdir -p out/classes out/dex
           "$BT/aapt2" compile --dir "$SRC/res" -o out/res.zip
           "$BT/aapt2" link -I "$JAR" --manifest "$SRC/AndroidManifest.xml" -o out/base.apk out/res.zip
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$JAR" -d out/classes $(find "$SRC/java" -name '*.java')
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d out/classes $(find "$SRC/java" -name '*.java')
           jar cf out/classes.jar -C out/classes .
           "$BT/d8" --lib "$JAR" --min-api 23 --output out/dex out/classes.jar
           (cd out/dex && zip -q ../base.apk classes.dex)
