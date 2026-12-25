@@ -21,6 +21,8 @@ jobs:
           javac -d /tmp/padtest android/app/src/main/java/com/otred/pad/Opad.java android/tests/OpadTest.java android/app/src/main/java/com/otred/pad/PadDevicePolicy.java android/tests/PadDevicePolicyTest.java
           java -cp /tmp/padtest com.otred.pad.OpadTest
           java -cp /tmp/padtest com.otred.pad.PadDevicePolicyTest
+      - name: Control4Free client protocol tests
+        run: node android/tests/c4f_test.js
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -33,7 +35,7 @@ jobs:
           SRC=android/app/src/main
           mkdir -p out/classes out/dex
           "$BT/aapt2" compile --dir "$SRC/res" -o out/res.zip
-          "$BT/aapt2" link -I "$JAR" --manifest "$SRC/AndroidManifest.xml" -o out/base.apk out/res.zip
+          "$BT/aapt2" link -I "$JAR" --manifest "$SRC/AndroidManifest.xml" -A "$SRC/assets" -o out/base.apk out/res.zip
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d out/classes $(find "$SRC/java" -name '*.java')
           jar cf out/classes.jar -C out/classes .
           "$BT/d8" --lib "$JAR" --min-api 23 --output out/dex out/classes.jar
@@ -48,4 +50,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "otred-pad-${GITHUB_RUN_ID}" --target "$GITHUB_SHA" --draft --title "OTRED Pad 1.1" --notes "Native Android OPAD bridge. Console and real controller verification pending." out/OTRED-Pad.apk out/OTRED-Pad.sha256
+          gh release create "otred-pad-${GITHUB_RUN_ID}" --target "$GITHUB_SHA" --draft --title "OTRED Pad 1.2" --notes "Native Android Control4Free 3 WebRTC client. Real console verification pending." out/OTRED-Pad.apk out/OTRED-Pad.sha256

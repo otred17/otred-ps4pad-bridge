@@ -17,10 +17,10 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
     private LinearLayout home;private FrameLayout root;private TextView device,status,count;private EditText ip;
     private Button connect,eco;private FrameLayout gameShield;private LinearLayout gameControls;private TextView live;private long inputChanges;private Opad.State lastState=Opad.NEUTRAL;
     private InputManager inputs;private int controller=-1,keys,hat,lx=128,ly=128,rx=128,ry=128,l2,r2;
-    private Opad.Session session;private boolean active,dim;
+    private C4fSession session;private boolean active,dim;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){
-        if(count!=null&&session!=null&&!dim){count.setText("حزم مرسلة  •  "+session.sent+"  |  إدخالات اليد: "+inputChanges);if(active&&session.ready)status.setText(inputChanges==0?"● انتظار ضغطات DualSense":"● إرسال ضغطات DualSense");if(live!=null)live.setText("إدخالات اليد: "+inputChanges+"\nحزم OPAD: "+session.sent+(inputChanges==0?"\nحرّك العصا أو اضغط أحد الأزرار.":"\nاختبر الاستجابة على التلفزيون."));}
+        if(count!=null&&session!=null&&!dim){count.setText("حزم مرسلة  •  "+session.sent+"  |  إدخالات اليد: "+inputChanges);status.setText(session.label);if(live!=null)live.setText(session.label+"\nإدخالات اليد: "+inputChanges+"\nعينات السوني: "+session.reports);}
         handler.postDelayed(this,1000);
     }};
     @Override public void onCreate(Bundle b){
@@ -57,10 +57,10 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         ip=new EditText(this);ip.setSingleLine(true);ip.setTextColor(WHITE);ip.setHintTextColor(MUTED);ip.setTextSize(20);
         ip.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);ip.setHint("192.168.1.100");ip.setText(getPreferences(0).getString("ip",""));ip.setGravity(Gravity.CENTER);ip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         ip.setBackground(shape(BG,LINE,14));ip.setPadding(dp(14),0,dp(14),0);add(net,ip,55,9);
-        add(net,text("UDP  4265  •  OPAD v1",12,MUTED,false),-2,8);
+        add(net,text("WebRTC  •  Control4Free 4264",12,MUTED,false),-2,8);
         connect=button("اتصال",true);connect.setOnClickListener(v->{if(session!=null)stop("تم إيقاف الإرسال");else start();});add(net,connect,55,15);
         status=text("○  غير متصل",15,MUTED,true);add(net,status,-2,12);count=text("حزم مرسلة  •  0",12,MUTED,false);add(net,count,-2,5);
-        add(net,text("حالة الإرسال لا تعني أن السوني استقبل؛ اختبر الحركة على التلفزيون.",12,MUTED,false),-2,9);
+        add(net,text("الحالة وعدد العينات يردان من مستقبل Control4Free على السوني.",12,MUTED,false),-2,9);
         LinearLayout saving=card();add(home,saving,-2,15);add(saving,text("03     وضع اللعب",14,GREEN,true),-2,0);
         add(saving,text("وفّر الطاقة واستخدم اليد للسوني فقط",18,WHITE,true),-2,12);
         add(saving,text("شاشة سوداء بأقل سطوع، دون رسوم متحركة. تبقى الشاشة مفتوحة لقراءة اليد؛ قفل الهاتف فعلياً يوقف النقل.",13,MUTED,false),-2,9);
@@ -73,6 +73,7 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         TextView mark=text("●  وضع اللعب الحصري",22,GREEN,true);mark.setGravity(Gravity.CENTER);add(gameControls,mark,-2,0);
         TextView explanation=text("اليد مخصصة لإرسال الأوامر إلى PS4. استخدم أصبعك على شاشة الجوال فقط لإيقاف الاتصال.",15,MUTED,false);explanation.setGravity(Gravity.CENTER);add(gameControls,explanation,-2,15);
         live=text("انتظار ضغطات DualSense",17,WHITE,true);live.setGravity(Gravity.CENTER);add(gameControls,live,-2,28);
+        Button ps=button("زر PS على السوني",false);ps.setFocusable(false);ps.setOnClickListener(v->{if(active&&session!=null){keys|=Opad.PS;send();handler.postDelayed(()->{keys&=~Opad.PS;send();},250);}});add(gameControls,ps,48,15);
         Button black=button("تفعيل الشاشة السوداء",true);black.setFocusable(false);black.setOnClickListener(v->dim(true));add(gameControls,black,55,28);
         Button exit=button("قطع الاتصال",false);exit.setFocusable(false);exit.setOnClickListener(v->stop("تم إيقاف الإرسال"));add(gameControls,exit,52,12);
         FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);gameShield.addView(gameControls,gp);
@@ -107,12 +108,17 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(ip.getWindowToken(),0);ip.clearFocus();
         reset();inputChanges=0;lastState=Opad.NEUTRAL;active=true;connect.setText("قطع الاتصال");ip.setEnabled(false);eco.setEnabled(true);status.setText("●  بدء الإرسال…");status.setTextColor(GREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        session=new Opad.Session(target,Opad.PORT,error->handler.post(()->{
+        try{
+            session=new C4fSession(this,root,target,error->handler.post(()->{
+                session=null;active=false;reset();connect.setText("اتصال");connect.setEnabled(controller>=0);ip.setEnabled(true);eco.setEnabled(false);
+                if(error!=null)status.setText("تعذر الاتصال: "+error);status.setTextColor(MUTED);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);dim(false);
+            }));
+            session.start();dim(false);
+        }catch(Exception e){
             session=null;active=false;connect.setText("اتصال");connect.setEnabled(controller>=0);ip.setEnabled(true);eco.setEnabled(false);
-            if(error!=null)status.setText("تعذر الإرسال: "+error);status.setTextColor(MUTED);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);dim(false);
-        }));
-        new Thread(session,"opad-sender").start();dim(false);
+            status.setText("تعذر بدء WebView: "+e.getClass().getSimpleName());status.setTextColor(MUTED);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);dim(false);
+        }
     }
     private void reset(){keys=hat=l2=r2=0;lx=ly=rx=ry=128;}
     private void stop(String reason){
