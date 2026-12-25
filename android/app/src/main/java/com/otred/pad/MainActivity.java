@@ -15,12 +15,12 @@ import android.text.InputType;
 public class MainActivity extends Activity implements InputManager.InputDeviceListener {
     private static final int BG=0xff080e17,CARD=0xff15202c,LINE=0xff293a48,WHITE=0xfff0f5fa,MUTED=0xff91a5b5,GREEN=0xff42e6b4;
     private LinearLayout home;private FrameLayout root;private TextView device,status,count;private EditText ip;
-    private Button connect,eco;private View blackout;
+    private Button connect,eco;private FrameLayout gameShield;private LinearLayout gameControls;private TextView live;private long inputChanges;private Opad.State lastState=Opad.NEUTRAL;
     private InputManager inputs;private int controller=-1,keys,hat,lx=128,ly=128,rx=128,ry=128,l2,r2;
     private Opad.Session session;private boolean active,dim;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){
-        if(count!=null&&session!=null&&!dim){count.setText("حزم مرسلة  •  "+session.sent);if(session.ready)status.setText("● الإرسال نشط إلى السوني");}
+        if(count!=null&&session!=null&&!dim){count.setText("حزم مرسلة  •  "+session.sent+"  |  إدخالات اليد: "+inputChanges);if(active&&session.ready)status.setText(inputChanges==0?"● انتظار ضغطات DualSense":"● إرسال ضغطات DualSense");if(live!=null)live.setText("إدخالات اليد: "+inputChanges+"\nحزم OPAD: "+session.sent+(inputChanges==0?"\nحرّك العصا أو اضغط أحد الأزرار.":"\nاختبر الاستجابة على التلفزيون."));}
         handler.postDelayed(this,1000);
     }};
     @Override public void onCreate(Bundle b){
@@ -66,15 +66,36 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         add(saving,text("شاشة سوداء بأقل سطوع، دون رسوم متحركة. تبقى الشاشة مفتوحة لقراءة اليد؛ قفل الهاتف فعلياً يوقف النقل.",13,MUTED,false),-2,9);
         eco=button("تفعيل الشاشة السوداء",false);eco.setEnabled(false);eco.setOnClickListener(v->dim(true));add(saving,eco,52,15);
         add(home,text("محلي بالكامل  •  بدون حساب أو إعلانات",12,MUTED,false),-2,22);
-        blackout=new FrameLayout(this);blackout.setBackgroundColor(0xff000000);blackout.setVisibility(View.GONE);blackout.setClickable(true);
-        blackout.setOnClickListener(v->dim(false));root.addView(blackout,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
+        gameShield=new FrameLayout(this);gameShield.setBackgroundColor(BG);gameShield.setVisibility(View.GONE);gameShield.setClickable(true);
+        gameShield.setFocusable(true);gameShield.setFocusableInTouchMode(true);gameShield.setOnClickListener(v->{if(dim)dim(false);});
+        if(Build.VERSION.SDK_INT>=26)gameShield.setOnCapturedPointerListener((v,e)->{if(active&&belongs(e.getDevice()))sendTouchClick(e);return active;});
+        gameControls=column();gameControls.setPadding(dp(26),dp(20),dp(26),dp(20));
+        TextView mark=text("●  وضع اللعب الحصري",22,GREEN,true);mark.setGravity(Gravity.CENTER);add(gameControls,mark,-2,0);
+        TextView explanation=text("اليد مخصصة لإرسال الأوامر إلى PS4. استخدم أصبعك على شاشة الجوال فقط لإيقاف الاتصال.",15,MUTED,false);explanation.setGravity(Gravity.CENTER);add(gameControls,explanation,-2,15);
+        live=text("انتظار ضغطات DualSense",17,WHITE,true);live.setGravity(Gravity.CENTER);add(gameControls,live,-2,28);
+        Button black=button("تفعيل الشاشة السوداء",true);black.setFocusable(false);black.setOnClickListener(v->dim(true));add(gameControls,black,55,28);
+        Button exit=button("قطع الاتصال",false);exit.setFocusable(false);exit.setOnClickListener(v->stop("تم إيقاف الإرسال"));add(gameControls,exit,52,12);
+        FrameLayout.LayoutParams gp=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);gameShield.addView(gameControls,gp);
+        root.addView(gameShield,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
     }
-    private static boolean gamepad(InputDevice d){return d!=null&&!d.isVirtual()&&((d.getSources()&InputDevice.SOURCE_GAMEPAD)==InputDevice.SOURCE_GAMEPAD||(d.getSources()&InputDevice.SOURCE_JOYSTICK)==InputDevice.SOURCE_JOYSTICK);}
+    private static boolean gamepad(InputDevice d){return d!=null&&((d.getSources()&InputDevice.SOURCE_GAMEPAD)==InputDevice.SOURCE_GAMEPAD||(d.getSources()&InputDevice.SOURCE_JOYSTICK)==InputDevice.SOURCE_JOYSTICK);}
+    private static boolean recognized(InputDevice d){return d!=null&&PadDevicePolicy.recognized(d.getName(),d.getVendorId(),d.getProductId());}
+    private static int rank(InputDevice d){return d==null?0:PadDevicePolicy.rank(d.getName(),d.getVendorId(),d.getProductId(),gamepad(d),(d.getSources()&InputDevice.SOURCE_JOYSTICK)==InputDevice.SOURCE_JOYSTICK);}
+    private boolean belongs(InputDevice d){
+        if(d==null||!recognized(d))return false;
+        if(d.getId()==controller)return true;
+        InputDevice selected=InputDevice.getDevice(controller);return selected!=null&&
+            (d.getDescriptor().equals(selected.getDescriptor())||
+             (d.getVendorId()==selected.getVendorId()&&d.getProductId()==selected.getProductId()&&(d.getName().equalsIgnoreCase(selected.getName())||(d.getVendorId()==0x054c&&d.getProductId()!=0))));
+    }
     private void scan(){
-        int old=controller,found=-1;InputDevice chosen=null;
-        if(gamepad(InputDevice.getDevice(old))){found=old;chosen=InputDevice.getDevice(old);}
-        else for(int id:InputDevice.getDeviceIds()){InputDevice d=InputDevice.getDevice(id);if(gamepad(d)){if(chosen==null||d.getVendorId()==0x054c){found=id;chosen=d;}if(d.getVendorId()==0x054c)break;}}
-        controller=found;device.setText(chosen==null?"لم يتم العثور على يد":"●  "+chosen.getName());device.setTextColor(chosen==null?MUTED:GREEN);
+        int old=controller,found=-1,best=0;InputDevice chosen=null;
+        for(int id:InputDevice.getDeviceIds()){
+            InputDevice d=InputDevice.getDevice(id);int score=rank(d);
+            if(score>0&&(score>best||(score==best&&id==old))){best=score;found=id;chosen=d;}
+        }
+        // Never accept the Goodix fingerprint reader, a mouse, or unknown virtual system input.
+        controller=found;device.setText(chosen==null?"لم يتم العثور على DualSense":"●  "+chosen.getName());device.setTextColor(chosen==null?MUTED:GREEN);
         if(old!=controller&&session!=null)stop("تغير اتصال اليد، أعد الاتصال");
         if(session==null)connect.setEnabled(controller>=0);
     }
@@ -84,14 +105,14 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         java.net.InetAddress target;try{target=Opad.address(ip.getText().toString());}catch(Exception e){ip.setError("أدخل عنوان IPv4 محلي صحيح");return;}
         getPreferences(0).edit().putString("ip",target.getHostAddress()).apply();
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(ip.getWindowToken(),0);ip.clearFocus();
-        reset();active=true;connect.setText("قطع الاتصال");ip.setEnabled(false);eco.setEnabled(true);status.setText("●  بدء الإرسال…");status.setTextColor(GREEN);
+        reset();inputChanges=0;lastState=Opad.NEUTRAL;active=true;connect.setText("قطع الاتصال");ip.setEnabled(false);eco.setEnabled(true);status.setText("●  بدء الإرسال…");status.setTextColor(GREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         session=new Opad.Session(target,Opad.PORT,error->handler.post(()->{
             session=null;active=false;connect.setText("اتصال");connect.setEnabled(controller>=0);ip.setEnabled(true);eco.setEnabled(false);
             if(error!=null)status.setText("تعذر الإرسال: "+error);status.setTextColor(MUTED);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);dim(false);
         }));
-        new Thread(session,"opad-sender").start();
+        new Thread(session,"opad-sender").start();dim(false);
     }
     private void reset(){keys=hat=l2=r2=0;lx=ly=rx=ry=128;}
     private void stop(String reason){
@@ -99,16 +120,20 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         status.setText(reason);status.setTextColor(MUTED);dim(false);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void dim(boolean value){
-        dim=value&&active;blackout.setVisibility(dim?View.VISIBLE:View.GONE);
+        dim=value&&active;gameShield.setVisibility(active?View.VISIBLE:View.GONE);
+        gameControls.setVisibility(dim?View.GONE:View.VISIBLE);gameShield.setBackgroundColor(dim?0xff000000:BG);
         WindowManager.LayoutParams a=getWindow().getAttributes();a.screenBrightness=dim?.01f:-1f;getWindow().setAttributes(a);
-        getWindow().getDecorView().setSystemUiVisibility(dim?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);
-        if(dim){blackout.setContentDescription("الشاشة السوداء نشطة. المس الشاشة للرجوع");blackout.requestFocus();}
+        getWindow().getDecorView().setSystemUiVisibility(active?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY):0);
+        if(active){gameShield.requestFocus();capturePointer();}else if(Build.VERSION.SDK_INT>=26&&gameShield.hasPointerCapture()){gameShield.releasePointerCapture();}
+        if(Build.VERSION.SDK_INT>=24)root.setPointerIcon(active?PointerIcon.getSystemIcon(this,PointerIcon.TYPE_NULL):PointerIcon.getSystemIcon(this,PointerIcon.TYPE_DEFAULT));
     }
+    private void capturePointer(){if(Build.VERSION.SDK_INT>=26&&active&&hasWindowFocus()&&!gameShield.hasPointerCapture())gameShield.requestPointerCapture();}
+    @Override protected void onResume(){super.onResume();if(inputs!=null)scan();}
     @Override protected void onPause(){stop("توقف الإرسال لأن التطبيق لم يعد في الواجهة");super.onPause();}
-    @Override public void onWindowFocusChanged(boolean has){super.onWindowFocusChanged(has);if(!has&&active)stop("توقف الإرسال لفقدان تركيز التطبيق");}
+    @Override public void onWindowFocusChanged(boolean has){super.onWindowFocusChanged(has);if(!has&&active)handler.postDelayed(()->{if(active&&!hasWindowFocus())stop("توقف الإرسال لفقدان تركيز التطبيق");},150);else if(has&&active)capturePointer();}
     @Override protected void onDestroy(){handler.removeCallbacks(refresh);if(inputs!=null)inputs.unregisterInputDeviceListener(this);stop("تم الإيقاف");super.onDestroy();}
     private int mask(int code){switch(code){
-        case KeyEvent.KEYCODE_BUTTON_A:return Opad.CROSS;case KeyEvent.KEYCODE_BUTTON_B:return Opad.CIRCLE;
+        case KeyEvent.KEYCODE_BUTTON_A:case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:return Opad.CROSS;case KeyEvent.KEYCODE_BUTTON_B:case KeyEvent.KEYCODE_BACK:return Opad.CIRCLE;
         case KeyEvent.KEYCODE_BUTTON_X:return Opad.SQUARE;case KeyEvent.KEYCODE_BUTTON_Y:return Opad.TRIANGLE;
         case KeyEvent.KEYCODE_BUTTON_L1:return Opad.L1;case KeyEvent.KEYCODE_BUTTON_R1:return Opad.R1;
         case KeyEvent.KEYCODE_BUTTON_L2:return Opad.L2;case KeyEvent.KEYCODE_BUTTON_R2:return Opad.R2;
@@ -123,15 +148,35 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         InputDevice d=InputDevice.getDevice(controller);int b=keys|hat;
         boolean analogL=hasAxis(d,MotionEvent.AXIS_LTRIGGER)||hasAxis(d,MotionEvent.AXIS_BRAKE),analogR=hasAxis(d,MotionEvent.AXIS_RTRIGGER)||hasAxis(d,MotionEvent.AXIS_GAS);
         int a=analogL?l2:Math.max(l2,(keys&Opad.L2)!=0?255:0),c=analogR?r2:Math.max(r2,(keys&Opad.R2)!=0?255:0);
-        if(a>25)b|=Opad.L2;if(c>25)b|=Opad.R2;session.submit(new Opad.State(b,lx,ly,rx,ry,a,c));
+        if(a>25)b|=Opad.L2;if(c>25)b|=Opad.R2;Opad.State current=new Opad.State(b,lx,ly,rx,ry,a,c);if(!current.equals(lastState)){inputChanges++;lastState=current;}session.submit(current);
     }}
     @Override public boolean dispatchKeyEvent(KeyEvent e){
-        if(active&&e.getDeviceId()==controller){
-            int m=mask(e.getKeyCode());if(m!=0){
-                if(e.getAction()==KeyEvent.ACTION_DOWN)keys|=m;else if(e.getAction()==KeyEvent.ACTION_UP)keys&=~m;send();
+        if(active){
+            if(belongs(e.getDevice())){
+                int m=mask(e.getKeyCode());if(m!=0){
+                    if(e.getAction()==KeyEvent.ACTION_DOWN)keys|=m;else if(e.getAction()==KeyEvent.ACTION_UP)keys&=~m;send();
+                }
+                return true;
             }
-            return true;
+            // No external controller can operate Android widgets in game mode.
+            InputDevice d=e.getDevice();
+            if(gamepad(d)||recognized(d)||e.isFromSource(InputDevice.SOURCE_DPAD)||e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK))return true;
+            // The phone's own Back key may end the session, never a controller's Back.
+            if(e.getKeyCode()==KeyEvent.KEYCODE_BACK){if(e.getAction()==KeyEvent.ACTION_UP)stop("تم إيقاف الإرسال");return true;}
+            if(e.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_UP&&e.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_DOWN&&e.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_MUTE)return true;
         }return super.dispatchKeyEvent(e);
+    }
+    private boolean mouseOrPad(MotionEvent e){return e.isFromSource(InputDevice.SOURCE_MOUSE)||e.isFromSource(InputDevice.SOURCE_TOUCHPAD)||e.getToolType(0)==MotionEvent.TOOL_TYPE_MOUSE;}
+    private void sendTouchClick(MotionEvent e){
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_BUTTON_PRESS||(action==MotionEvent.ACTION_DOWN&&mouseOrPad(e))){
+            if((e.getButtonState()&MotionEvent.BUTTON_PRIMARY)!=0||e.getActionButton()==MotionEvent.BUTTON_PRIMARY){keys|=Opad.TOUCH;send();}
+        }else if(action==MotionEvent.ACTION_BUTTON_RELEASE||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){keys&=~Opad.TOUCH;send();}
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e){
+        if(active&&(belongs(e.getDevice())||mouseOrPad(e)||!e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))){
+            if(belongs(e.getDevice()))sendTouchClick(e);return true;
+        }return super.dispatchTouchEvent(e);
     }
     private float axis(MotionEvent e,int axis){return e.getAxisValue(axis);}
     private boolean hasAxis(InputDevice d,int axis){return d!=null&&d.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK)!=null;}
@@ -144,15 +189,15 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         return r==null?0:Opad.trigger(axis(e,ax),r.getMin(),r.getMax());
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
-        if(active&&e.getDeviceId()==controller){
-            if(e.getAction()==MotionEvent.ACTION_MOVE&&e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getDevice()!=null){
+        if(active){
+            if(belongs(e.getDevice())&&e.getAction()==MotionEvent.ACTION_MOVE&&e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getDevice()!=null){
                 lx=stick(e,MotionEvent.AXIS_X);ly=stick(e,MotionEvent.AXIS_Y);
                 rx=stick(e,hasAxis(e.getDevice(),MotionEvent.AXIS_Z)?MotionEvent.AXIS_Z:MotionEvent.AXIS_RX);
                 ry=stick(e,hasAxis(e.getDevice(),MotionEvent.AXIS_RZ)?MotionEvent.AXIS_RZ:MotionEvent.AXIS_RY);
                 l2=trigger(e,MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_BRAKE);r2=trigger(e,MotionEvent.AXIS_RTRIGGER,MotionEvent.AXIS_GAS);
                 float x=axis(e,MotionEvent.AXIS_HAT_X),y=axis(e,MotionEvent.AXIS_HAT_Y);hat=0;
                 if(x<-.5)hat|=Opad.LEFT;if(x>.5)hat|=Opad.RIGHT;if(y<-.5)hat|=Opad.UP;if(y>.5)hat|=Opad.DOWN;send();
-            }return true;
+            }else if(belongs(e.getDevice())&&mouseOrPad(e))sendTouchClick(e);return true;
         }return super.dispatchGenericMotionEvent(e);
     }
 }
