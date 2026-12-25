@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
@@ -35,13 +36,12 @@
 #define OPAD_LOG_PATH    OPAD_LOG_DIR "/payload.log"
 #define OPAD_LOCK_PATH   OPAD_LOG_DIR "/instance.lock"
 
-#ifdef OPAD_DIRECT_USER
-#define OPAD_VDA_USER    0x10000000
-#else
-#define OPAD_VDA_USER    1
-#endif
+/* Resolve the real foreground account at runtime; never guess a user ID. */
+#define OPAD_BUILD       "2.0-direct-user"
 
 extern int32_t sceUserServiceInitialize(void *params);
+extern int32_t sceUserServiceGetInitialUser(int32_t *userId);
+extern int32_t sceUserServiceGetForegroundUser(int32_t *userId) __attribute__((weak));
 extern int32_t scePadInit(void);
 extern int32_t scePadSetProcessPrivilege(int32_t privilege);
 extern int32_t scePadVirtualDeviceAddDevice(void *param, int32_t deviceType);
@@ -128,10 +128,17 @@ static void pad_neutral(ScePadData *d) {
     d->connected = 1;
 }
 
+static uint64_t now_us(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec*1000000u+(uint64_t)ts.tv_nsec/1000u;
+}
 static int32_t pad_insert(int32_t handle, const ScePadData *d) {
     ScePadData s = *d;
-    g_stamp += 33000u;
-    s.timestamp = g_stamp;
+    uint64_t t=now_us();
+    if (t<=g_stamp) t=g_stamp+1;
+    g_stamp=t;
+    s.timestamp=g_stamp;
     s.count = ++g_count;
     return scePadVirtualDeviceInsertData(handle, &s);
 }
@@ -149,7 +156,19 @@ static int mbus_load(void) {
     return -1;
 }
 
-static int run_udp_loop(int32_t handle) {
+static int32_t resolve_active_user(void) {
+    int32_t id=-1, ret=-1;
+    if (sceUserServiceGetForegroundUser) {
+        ret=sceUserServiceGetForegroundUser(&id);
+        opad_log("GetForegroundUser ret=0x%08x id=0x%08x\n",(uint32_t)ret,(uint32_t)id);
+        if(ret==0 && id>=0x10000000 && id<0x20000000) return id;
+    }
+    id=-1;ret=sceUserServiceGetInitialUser(&id);
+    opad_log("GetInitialUser ret=0x%08x id=0x%08x\n",(uint32_t)ret,(uint32_t)id);
+    if(ret==0 && id>=0x10000000 && id<0x20000000) return id;
+    return -1;
+}
+static int run_udp_loop(int32_t handle,int *kfd,uint64_t device_id) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) { opad_log("socket failed errno=%d\n", errno); return -1; }
     struct sockaddr_in addr;
@@ -164,41 +183,59 @@ static int run_udp_loop(int32_t handle) {
 
     ScePadData cur;
     pad_neutral(&cur);
-    (void)pad_insert(handle, &cur);
-    opad_notify("otred_ps4pad: ready on UDP 4265");
-    opad_log("listening UDP %d handle=0x%08x\n", OPAD_PORT, (uint32_t)handle);
+    int32_t initial=pad_insert(handle,&cur);
+    opad_log("initial InsertData=0x%08x\n",(uint32_t)initial);
+    if(initial<0){close(fd);return -1;}
+    opad_notify("otred_ps4pad 2.0: listening UDP 4265");
+    opad_log("listening UDP %d handle=0x%08x\n",OPAD_PORT,(uint32_t)handle);
 
-    int idle_ticks = 0, errs = 0;
-    for (;;) {
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(fd, &rfds);
-        struct timeval tv = { 0, 33000 };
-        int r = select(fd + 1, &rfds, NULL, NULL, &tv);
-        if (r > 0 && FD_ISSET(fd, &rfds)) {
+    uint64_t received=0,nonneutral=0,accepted=0,rejected=0,bad=0,last_rx=0,reported=0;
+    uint64_t started=now_us(),next_report=started+3000000u;
+    int errs=0, reported_input=0, neutralized=1, stop=0;
+    OpadOwnerWatch watch={0};
+    while(!stop) {
+        fd_set rfds; FD_ZERO(&rfds);FD_SET(fd,&rfds);
+        struct timeval tv={0,16000};
+        int r=select(fd+1,&rfds,NULL,NULL,&tv);
+        uint64_t t=now_us();
+        if(r<0&&errno!=EINTR){opad_log("select failed errno=%d\n",errno);break;}
+        if(r>0&&FD_ISSET(fd,&rfds)){
             OpadPacket pkt;
-            ssize_t n = recvfrom(fd, &pkt, sizeof(pkt), 0, NULL, NULL);
-            if (n == (ssize_t)sizeof(pkt) && pkt.magic == OPAD_MAGIC && pkt.version == OPAD_VERSION) {
-                idle_ticks = 0;
-                if (pkt.flags & 1u) { opad_log("stop flag received\n"); break; }
+            ssize_t n=recvfrom(fd,&pkt,sizeof(pkt),0,NULL,NULL);
+            if(n==(ssize_t)sizeof(pkt)&&pkt.magic==OPAD_MAGIC&&pkt.version==OPAD_VERSION){
+                received++;last_rx=t;neutralized=0;
+                if(received==1)opad_log("RX first OPAD seq=%u bytes=%d\n",pkt.seq,(int)n);
+                if(pkt.flags&1u){opad_log("stop flag received\n");stop=1;break;}
                 pad_neutral(&cur);
-                if (!(pkt.flags & 2u)) {
-                    cur.buttons = pkt.buttons & OPAD_INPUT_MASK;
-                    cur.lx = pkt.lx; cur.ly = pkt.ly;
-                    cur.rx = pkt.rx; cur.ry = pkt.ry;
-                    cur.l2 = pkt.l2; cur.r2 = pkt.r2;
+                if(!(pkt.flags&2u)){
+                    cur.buttons=pkt.buttons&OPAD_INPUT_MASK;
+                    cur.lx=pkt.lx;cur.ly=pkt.ly;cur.rx=pkt.rx;cur.ry=pkt.ry;cur.l2=pkt.l2;cur.r2=pkt.r2;
                 }
-            }
-        } else if (idle_ticks < 45 && ++idle_ticks == 45) {
-            pad_neutral(&cur);
+                if(cur.buttons||cur.lx!=128||cur.ly!=128||cur.rx!=128||cur.ry!=128||cur.l2||cur.r2){
+                    nonneutral++;
+                    if(!reported_input){reported_input=1;opad_log("RX first active input buttons=0x%08x seq=%u\n",cur.buttons,pkt.seq);}
+                }
+            }else if(n>=0){bad++;if(bad==1)opad_log("RX invalid packet size=%d\n",(int)n);}
         }
-        int32_t ir = pad_insert(handle, &cur);
-        if (ir < 0 && errs < 5) { errs++; opad_log("InsertData err=0x%08x\n", (uint32_t)ir); }
+        if(last_rx&&t-last_rx>=700000u&&!neutralized){pad_neutral(&cur);neutralized=1;}
+        int32_t ir=pad_insert(handle,&cur);
+        if(ir<0){rejected++;if(errs++<5)opad_log("InsertData error=0x%08x\n",(uint32_t)ir);}
+        else accepted++;
+        if(*kfd>=0){
+            if(opad_klog_watch_owner(*kfd,device_id,&watch,file_only_line)||t-started>20000000u){
+                close(*kfd);*kfd=-1;
+            }
+        }
+        if(t>=next_report){
+            if(received!=reported||next_report==started+3000000u){
+                opad_log("RX=%llu active=%llu invalid=%llu insert_ok=%llu insert_error=%llu\n",
+                   (unsigned long long)received,(unsigned long long)nonneutral,(unsigned long long)bad,
+                   (unsigned long long)accepted,(unsigned long long)rejected);reported=received;
+            }
+            next_report=t+5000000u;
+        }
     }
-    pad_neutral(&cur);
-    (void)pad_insert(handle, &cur);
-    close(fd);
-    return 0;
+    pad_neutral(&cur);(void)pad_insert(handle,&cur);close(fd);return 0;
 }
 
 int main(void) {
@@ -215,13 +252,18 @@ int main(void) {
         return 1;
     }
     g_log_fd = open(OPAD_LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    opad_log("start pid=%d fw=0x%08x\n", (int)getpid(), kernel_get_fw_version());
+    opad_log("start build=%s pid=%d fw=0x%08x\n",OPAD_BUILD,(int)getpid(),kernel_get_fw_version());
 
     if (raise_creds(getpid()) != 0) { opad_notify("otred_ps4pad: cred error"); goto out; }
-    (void)sceUserServiceInitialize(NULL);
+    int32_t us=sceUserServiceInitialize(NULL);
+    opad_log("UserServiceInitialize=0x%08x\n",(uint32_t)us);
+    int32_t active_user=resolve_active_user();
+    if(active_user<0){opad_notify("OTRED: log in to a PS4 user first");opad_log("no valid signed-in user\n");goto out;}
     if (mbus_load() != 0) { opad_notify("otred_ps4pad: libSceMbus missing"); goto out; }
-    if (scePadInit() != 0) { opad_notify("otred_ps4pad: scePadInit failed"); goto out; }
-    opad_log("SetProcessPrivilege = 0x%08x\n", (uint32_t)scePadSetProcessPrivilege(1));
+    int32_t pad_init=scePadInit();opad_log("scePadInit=0x%08x\n",(uint32_t)pad_init);
+    if(pad_init!=0){opad_notify("otred_ps4pad: scePadInit failed");goto out;}
+    int32_t priv=scePadSetProcessPrivilege(1);opad_log("SetProcessPrivilege = 0x%08x\n",(uint32_t)priv);
+    if(priv!=0){opad_notify("OTRED: pad permission failed");goto out;}
 
     kfd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
     if (kfd < 0) {
@@ -234,22 +276,21 @@ int main(void) {
     OpadVdaParam vp;
     memset(&vp, 0, sizeof(vp));
     vp.size = (int32_t)sizeof(vp);
-    vp.userId = OPAD_VDA_USER;
+    vp.userId = active_user;
     for (int i = 0; i < 6; i++) vp.pad[i] = (int32_t)0xdeadbeef;
     int32_t add_ret = scePadVirtualDeviceAddDevice(&vp, OPAD_VDA_TYPE);
-    opad_log("AddDevice(user=%d) = 0x%08x\n", vp.userId, (uint32_t)add_ret);
+    opad_log("AddDevice(active user=0x%08x) = 0x%08x\n",(uint32_t)vp.userId,(uint32_t)add_ret);
 
     if (opad_klog_wait_device_id(kfd, &dev_id, 3000, file_only_line) != 0) {
         opad_log("no DeviceId in klog\n");
         opad_notify("otred_ps4pad: no DeviceId");
         goto out;
     }
-    close(kfd); kfd = -1;
     handle = (int32_t)(dev_id & 0xffffffffu);
     opad_log("captured devId=0x%llx handle=0x%08x\n",
              (unsigned long long)dev_id, (uint32_t)handle);
 
-    rc = run_udp_loop(handle);
+    rc = run_udp_loop(handle,&kfd,dev_id);
 
 out:
     if (handle >= 0) {

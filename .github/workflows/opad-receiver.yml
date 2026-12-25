@@ -1,0 +1,34 @@
+name: OPAD PS4 Receiver 2.0
+on:
+  push:
+    branches: [opad-receiver-20261225]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  receiver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host regression tests
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror payload/klog_util.c payload/test_klog_receiver.c -o /tmp/opad_klog_test
+          /tmp/opad_klog_test
+      - name: Build PS4 payload toolchain image
+        run: docker build -t otred-ps4pad-build -f docker/Dockerfile docker
+      - name: Build and verify PS4 receiver ELF
+        run: |
+          set -euxo pipefail
+          docker run --rm --network none -v "$PWD:/src" -w /src otred-ps4pad-build make -C payload
+          mkdir -p artifacts
+          cp payload/build/otred_ps4pad.elf artifacts/otred_ps4pad_v2.elf
+          file artifacts/otred_ps4pad_v2.elf
+          readelf -h artifacts/otred_ps4pad_v2.elf
+          strings artifacts/otred_ps4pad_v2.elf | grep -F '2.0-direct-user'
+          (cd artifacts && sha256sum otred_ps4pad_v2.elf > SHA256SUMS && cat SHA256SUMS)
+      - name: Upload private draft receiver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "opad-receiver-${GITHUB_RUN_ID}" --target "$GITHUB_SHA" --draft --title "OTRED PS4 Receiver 2.0" --notes "Experimental direct-user receiver; hardware validation pending." artifacts/otred_ps4pad_v2.elf artifacts/SHA256SUMS

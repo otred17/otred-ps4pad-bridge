@@ -31,19 +31,13 @@ static uint64_t parse_device_id(const char *s) {
     return id;
 }
 
-static int is_add_line(const char *s) {
-    return strstr(s, "DEVICE_ADDED") != NULL ||
-           strstr(s, "eventId=1 ADD") != NULL ||
-           strstr(s, " ADD,") != NULL ||
-           strstr(s, " ADD") != NULL;
-}
 
 static int is_ps4_vda_line(const char *s) {
-    int tag = strstr(s, "REMOTEPLAY") != NULL ||
-              strstr(s, "type:4") != NULL || strstr(s, "type=4") != NULL ||
-              strstr(s, "subType:2") != NULL || strstr(s, "subType=2") != NULL ||
-              strstr(s, "DUALSENSE") != NULL || strstr(s, "DualSense") != NULL;
-    return is_add_line(s) && tag;
+    if(!strstr(s,"DEVICE_ADDED")) return 0;
+    /* 13.04 console's actual login-manager event: [type:1][subType:2].
+     * Do not accept arbitrary ADD events or DualSense physical nodes. */
+    return (strstr(s,"subType:2]")||strstr(s,"subType=2]")) &&
+           (strstr(s,"type:1]")||strstr(s,"type:4]")||strstr(s,"type=1]")||strstr(s,"type=4]"));
 }
 
 void opad_klog_drain(int fd) {
@@ -57,7 +51,6 @@ int opad_klog_wait_device_id(int fd, uint64_t *out_id, int timeout_ms,
     if (fd < 0 || !out_id) return -1;
     char buf[512], line[1024];
     size_t len = 0;
-    uint64_t weak = 0;
     int loops = timeout_ms / 20, logged = 0;
     if (loops < 1) loops = 1;
 
@@ -84,7 +77,6 @@ int opad_klog_wait_device_id(int fd, uint64_t *out_id, int timeout_ms,
                     }
                     uint64_t id = parse_device_id(line);
                     if (id && is_ps4_vda_line(line)) { *out_id = id; return 0; }
-                    if (id && is_add_line(line) && !weak) weak = id;
                 }
                 len = 0;
                 continue;
@@ -92,6 +84,26 @@ int opad_klog_wait_device_id(int fd, uint64_t *out_id, int timeout_ms,
             line[len++] = c;
         }
     }
-    if (weak) { *out_id = weak; return 0; }
     return -1;
+}
+
+/* Only inspect the exact device we created, never adopt/delete another input device. */
+int opad_klog_watch_owner(int fd,uint64_t id,OpadOwnerWatch *watch,void (*file_log)(const char *line)){
+    char buf[512];
+    for(int k=0;k<4;k++){
+        ssize_t n=read(fd,buf,sizeof(buf));if(n<=0)break;
+        for(ssize_t i=0;i<n;i++){
+            char c=buf[i];if(c=='\r')continue;
+            if(c=='\n'||watch->len+1>=sizeof(watch->line)){
+                watch->line[watch->len]=0;
+                if(strstr(watch->line,"DEVICE_OWNER_CHANGED")&&parse_device_id(watch->line)==id){
+                    if(file_log)file_log(watch->line);
+                    watch->len=0;return 1;
+                }
+                watch->len=0;continue;
+            }
+            watch->line[watch->len++]=c;
+        }
+    }
+    return 0;
 }
